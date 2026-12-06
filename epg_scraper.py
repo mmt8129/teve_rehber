@@ -47,6 +47,7 @@ def resolve_channel_key(url: str) -> str:
         "trt1": "TRT1",
         "showtv": "SHOWTV",
         "show": "SHOWTV",
+        "ntv": "NTV",
     }
     return mapping.get(compact, compact.upper())
 
