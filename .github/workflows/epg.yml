@@ -2,9 +2,9 @@ name: Daily EPG Scraper
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    - cron: '59 20 * * *' # UTC 20:59 = Türkiye saati 23:59
   workflow_dispatch:
-
+  
 jobs:
   scrape-epg:
     runs-on: ubuntu-latest
