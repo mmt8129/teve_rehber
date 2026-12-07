@@ -98,6 +98,7 @@ def main() -> None:
     put_resp = requests.put(FIREBASE_EPG_URL, json=payload, timeout=30)
     put_resp.raise_for_status()
     print(f"[DONE] Firebase guncellendi ({len(channels_payload)} kanal)")
+    print(put_resp.status_code, put_resp.text[:200])
 
 
 if __name__ == "__main__":
