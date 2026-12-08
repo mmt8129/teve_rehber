@@ -1,3 +1,5 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import re
 from pathlib import Path
 from bs4 import BeautifulSoup
@@ -5,6 +7,7 @@ import requests
 
 FIREBASE_EPG_URL = "https://khoj-smart-default-rtdb.firebaseio.com/epg.json"
 LINKS_FILE = Path(__file__).with_name("linkleri.txt")
+TZ = ZoneInfo("Europe/Istanbul")
 
 HEADERS = {
     "User-Agent": (
@@ -13,6 +16,22 @@ HEADERS = {
         "Chrome/124.0.0.0 Safari/537.36"
     )
 }
+
+TURKISH_MONTHS = {
+    1: "ocak", 2: "subat", 3: "mart", 4: "nisan",
+    5: "mayis", 6: "haziran", 7: "temmuz", 8: "agustos",
+    9: "eylul", 10: "ekim", 11: "kasim", 12: "aralik",
+}
+
+TURKISH_DAYS = {
+    0: "pazartesi", 1: "sali", 2: "carsamba", 3: "persembe",
+    4: "cuma", 5: "cumartesi", 6: "pazar",
+}
+
+
+def normalize_tr(text: str) -> str:
+    repl = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosucgiosu")
+    return re.sub(r"\s+", " ", text.translate(repl).lower()).strip()
 
 
 def resolve_channel_key(url: str) -> str:
@@ -54,18 +73,52 @@ def resolve_channel_key(url: str) -> str:
     return mapping.get(compact, compact.upper())
 
 
-def scrape_day0_programs(url: str) -> list[dict[str, str]]:
+def find_today_container(soup: BeautifulSoup):
+    now = datetime.now(TZ)
+    day_num = str(now.day)
+    month_name = TURKISH_MONTHS[now.month]
+    day_name = TURKISH_DAYS[now.weekday()]
+    iso_date = now.strftime("%Y-%m-%d")
+    dmy_dot = now.strftime("%d.%m.%Y")
+    dmy_slash = now.strftime("%d/%m/%Y")
+
+    # 1) Tarih/gün bilgisi taşıyan day* kutularını kontrol et
+    day_boxes = soup.select("div#streaming div[class*='day'], div[class*='day']")
+    for box in day_boxes:
+        if not box.select("ul li"):
+            continue
+        blob = normalize_tr(" ".join([
+            box.get("data-date", ""),
+            box.get("data-day", ""),
+            box.get("id", ""),
+            " ".join(box.get("class", [])),
+            box.get_text(" ", strip=True)[:80],
+        ]))
+        if (
+            iso_date in blob
+            or dmy_dot in blob
+            or dmy_slash in blob
+            or (day_num in re.findall(r"\b\d{1,2}\b", blob) and month_name in blob)
+            or day_name in blob
+        ):
+            return box
+
+    # 2) Bulunamazsa varsayılan day0'a düş
+    return soup.select_one("div#streaming div.day0") or soup.select_one("div.day0")
+
+
+def scrape_today_programs(url: str) -> list[dict[str, str]]:
     resp = requests.get(url, headers=HEADERS, timeout=20)
     resp.raise_for_status()
     resp.encoding = resp.apparent_encoding or "utf-8"
 
     soup = BeautifulSoup(resp.text, "html.parser")
-    day0 = soup.select_one("div#streaming div.day0") or soup.select_one("div.day0")
-    if not day0:
+    container = find_today_container(soup)
+    if not container:
         return []
 
     programs: list[dict[str, str]] = []
-    for li in day0.select("ul li"):
+    for li in container.select("ul li"):
         span = li.find("span")
         b = li.find("b")
         if not span or not b:
@@ -87,12 +140,12 @@ def main() -> None:
     channels_payload: dict[str, dict[str, list[dict[str, str]]]] = {}
     for url in urls:
         key = resolve_channel_key(url)
-        programs = scrape_day0_programs(url)
+        programs = scrape_today_programs(url)
         if programs:
             channels_payload[key] = {"programs": programs}
             print(f"[OK] {key}: {len(programs)} program")
         else:
-            print(f"[WARN] {key}: div.day0 program bulunamadi ({url})")
+            print(f"[WARN] {key}: program bulunamadi ({url})")
 
     payload = {"channels": channels_payload}
     put_resp = requests.put(FIREBASE_EPG_URL, json=payload, timeout=30)
